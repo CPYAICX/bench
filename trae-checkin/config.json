@@ -1,0 +1,13 @@
+{
+  "window_title_keyword": "Trae",
+  "trae_exe": "",
+  "checkin_script": "checkin_script.json",
+  "log_dir": "logs",
+  "popup_countdown_seconds": 15,
+  "delay_minutes": 10,
+  "popup_max_delays": 6,
+  "launch_wait_seconds": 60,
+  "ui_wait_seconds": 3,
+  "max_step_delay_seconds": 10,
+  "close_window_after": true
+}
