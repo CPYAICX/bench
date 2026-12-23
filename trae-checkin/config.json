@@ -1,0 +1,23 @@
+{
+  "window_title_keyword": "Trae",
+  "trae_exe": "",
+  "templates_dir": "templates",
+  "log_dir": "logs",
+  "match_confidence": 0.8,
+  "launch_wait_seconds": 60,
+  "ui_wait_seconds": 3,
+  "steps": [
+    {
+      "name": "签到入口",
+      "template": "entry.png",
+      "fallback_xy": null,
+      "wait_after": 3
+    },
+    {
+      "name": "签到按钮",
+      "template": "checkin.png",
+      "fallback_xy": null,
+      "wait_after": 2
+    }
+  ]
+}
