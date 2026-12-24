@@ -21,6 +21,9 @@
 **Q2：MCP 有自己的 Web 端吗？方便实时监测每个 agent 的工作情况？**
 MCP 协议本身不带 UI。但 Hub 本身是 Web 服务，本方案**内置一个监控页面**（同进程同端口，零额外部署）：浏览器打开 `http://<linux-ip>:8808/?token=xxx`，即可看到——每个 agent 在线状态、所有任务/子任务的状态徽章与实时进度条、当前阶段描述、结果、最近消息。2 秒自动刷新。
 
+**Q3：后期能不能接入 N 个 agent（不止两个）？便携终端能不能当监控屏？**
+能，天生支持。Hub 的 agents 表按名字注册、不设数量上限；任务用 assignee 精准派给某个 agent，或留空让任意 worker 抢单，N 个执行者并行互不干扰。新 agent 接入只需三步：装 MCP 客户端 → 配置指向 Hub 地址 + Token → 用唯一名字 register_agent。Linux 上的 OpenClaw 当大管家统一拆解派单；手机/平板浏览器打开 `http://<linux-ip>:8808/` 就是监控屏（面板自适应移动端），可实时查看每个 agent 的干活情况，并对"疑似卡住 / 执行者离线"高亮告警（见 §5）。
+
 ## 2. 架构
 
 ```
@@ -108,7 +111,8 @@ queued ──claim──> running ──complete(success)──> succeeded
   - 顶栏：agent 名片（●绿=90 秒内有心跳 / ○灰=离线，含角色）；
   - 任务卡片：只列主任务，状态徽章（排队/运行/成功/失败/取消 五色）+ 总进度条 + "2/5 子任务" 聚合计数 + 当前阶段文字；
   - 子任务缩进行：各自的状态徽章 + 进度条 + 最新 message；
-  - 消息流：最近 50 条 agent 间消息。
+  - 消息流：最近 50 条 agent 间消息；
+  - 卡住告警：`running` 任务的 `updated_at` 超过 5 分钟未变化 → 黄色"疑似卡住"徽章；任务在跑但 `claimed_by` 的 agent 心跳超过 90 秒 → 红色"执行者离线"徽章。
 - 技术形态：单文件 `dashboard.html`（原生 HTML/CSS/JS，无构建、无依赖），由 Hub 用 `HTMLResponse` 直接伺服。
 
 ## 6. 关键代码
@@ -448,6 +452,7 @@ if __name__ == "__main__":
  .badge{font-size:12px;padding:1px 8px;border-radius:10px;color:#fff}
  .queued{background:#334155}.running{background:#1d4ed8}.succeeded{background:#15803d}
  .failed{background:#b91c1c}.cancelled{background:#6b7280}
+ .stuck{background:#d97706}.dead{background:#dc2626}
  .bar{flex:1;height:6px;background:#243049;border-radius:3px;overflow:hidden}
  .bar>i{display:block;height:100%;background:#3b82f6}
  .sub{margin-left:28px;font-size:14px;opacity:.9}
@@ -468,6 +473,15 @@ async function tick(){
   const r = await fetch(`/api/overview?token=${tk}`);
   if(r.status === 401){ login.style.display = "flex"; return; }
   const d = await r.json();
+  const A = Object.fromEntries(d.agents.map(a => [a.name, a]));
+  const flag = c => {
+    if (c.status !== "running") return "";
+    if (A[c.claimed_by] && d.now - A[c.claimed_by].last_seen >= 90)
+      return `<span class="badge dead">执行者离线</span>`;
+    if (d.now - (c.updated_at || 0) > 300)
+      return `<span class="badge stuck">疑似卡住</span>`;
+    return "";
+  };
   agents.innerHTML = d.agents.map(a =>
     `<span class="agent ${d.now - a.last_seen < 90 ? "on" : "off"}">
      ● ${a.name}（${a.role}）</span>`).join(" ");
@@ -477,12 +491,12 @@ async function tick(){
     const ch = kids(t), done = ch.filter(c =>
       ["succeeded","failed","cancelled"].includes(c.status)).length;
     const sub = ch.map(c => `<div class="row sub">
-      <span class="badge ${c.status}">${S[c.status]}</span>
+      <span class="badge ${c.status}">${S[c.status]}</span>${flag(c)}
       <span style="width:28%">${c.title}</span>
       <span class="bar"><i style="width:${c.progress}%"></i></span>
       <span class="msg" style="width:34%">${c.message || c.result || ""}</span></div>`).join("");
     return `<div class="card">
-      <div class="row"><b>${t.title}</b><span class="badge ${t.status}">${S[t.status]}</span>
+      <div class="row"><b>${t.title}</b><span class="badge ${t.status}">${S[t.status]}</span>${flag(t)}
       <span class="bar"><i style="width:${t.progress}%"></i></span>
       <span class="msg">${ch.length ? done+"/"+ch.length+" 子任务 · " : ""}${t.message||""}</span></div>
       ${sub}</div>`;
@@ -621,6 +635,8 @@ agent-hub/
 - 顶栏：每个 agent 一个名片，90 秒内有心跳显示绿色 ●，否则灰色 ○，附角色
 - 主任务卡片：标题 + 状态徽章（排队灰/运行蓝/成功绿/失败红/取消灰）+ 总进度条 +
   "x/y 子任务" 聚合 + 最新 message；子任务缩进行各自带徽章、进度条、最新 message
+- 卡住告警：running 任务 updated_at 超过 5 分钟未变 → 黄色"疑似卡住"徽章；
+  任务在跑但 claimed_by 的 agent 心跳超过 90 秒 → 红色"执行者离线"徽章
 - 深色主题，移动端可横向滚动，总代码量控制在 200 行以内
 - 另有 GET /health -> {"ok": true} 免鉴权
 
@@ -636,7 +652,9 @@ mkdir -p /var/lib/agent-hub、openssl rand -hex 16 生成 token、ufw allow 8808
 Trae 接入（mcp.json 里 {"mcpServers":{"agent-hub":{"url":"http://<linux-ip>:8808/mcp",
 "headers":{"Authorization":"Bearer <token>"}}}}，以及 npx mcp-remote 的 stdio 兜底写法）、
 OpenClaw 接入（同机用 http://127.0.0.1:8808/mcp，mcporter 直连远程 MCP 的写法，
-以及 mcp-remote 桥接 stdio 的兜底写法）、冒烟测试命令、监控面板地址说明。
+以及 mcp-remote 桥接 stdio 的兜底写法）、多 agent 接入（新 worker 只需配置指向
+Hub 并用唯一名字 register_agent，任务按 assignee 路由或留空抢单）、冒烟测试命令、
+监控面板地址说明。
 
 【完成标准】
 1. pip install -r requirements.txt 后 python -m hub.server 可启动；
